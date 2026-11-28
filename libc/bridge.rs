@@ -59,7 +59,7 @@ extern "C" fn __lumen_musl_call(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, 
         14 => signal_mask(a, b, c, d),
         28 | 131 => 0,
         16 if b == 0x5421 => nonblocking(a, c), // FIONBIO
-        16 => ENOTTY,
+        16 => terminal_ioctl(a, b, c),
         17 => native(abi::READ_AT, a, b, c, d, 0),
         18 => native(abi::WRITE_AT, a, b, c, d, 0),
         19 | 20 => iov(n == 20, a, b, c),
@@ -229,6 +229,64 @@ fn readlink(directory: u64, path: u64) -> i64 {
         return ENOTDIR;
     }
     EINVAL
+}
+
+fn terminal_ioctl(fd: u64, request: u64, address: u64) -> i64 {
+    let mode = native(abi::TERMINAL_MODE, fd, 0, 0, 0, 0);
+    if mode < 0 {
+        return mode;
+    }
+    if address == 0 {
+        return EFAULT;
+    }
+    let mode = mode as u64;
+    match request {
+        0x5413 => {
+            // Rows, columns, pixel width and pixel height of the X11 terminal.
+            let size = [20u16, 98, 600, 340];
+            unsafe { ptr::copy_nonoverlapping(size.as_ptr().cast::<u8>(), address as *mut u8, 8) };
+            0
+        }
+        0x5401 => {
+            let mut termios = [0u8; 36];
+            let input = if mode & abi::TTY_MAP_CR != 0 {
+                0o400u32
+            } else {
+                0
+            };
+            let local = (if mode & abi::TTY_CANONICAL != 0 {
+                2u32
+            } else {
+                0
+            }) | (if mode & abi::TTY_ECHO != 0 { 8 } else { 0 });
+            termios[..4].copy_from_slice(&input.to_ne_bytes());
+            termios[8..12].copy_from_slice(&0o277u32.to_ne_bytes());
+            termios[12..16].copy_from_slice(&local.to_ne_bytes());
+            termios[19] = 127;
+            termios[21] = 4;
+            termios[23] = 1;
+            unsafe {
+                ptr::copy_nonoverlapping(termios.as_ptr(), address as *mut u8, termios.len())
+            };
+            0
+        }
+        0x5402 => {
+            let input = unsafe { ptr::read_unaligned(address as *const u32) };
+            let local = unsafe { ptr::read_unaligned((address + 12) as *const u32) };
+            let mut mode = 0;
+            if input & 0o400 != 0 {
+                mode |= abi::TTY_MAP_CR;
+            }
+            if local & 2 != 0 {
+                mode |= abi::TTY_CANONICAL;
+            }
+            if local & 8 != 0 {
+                mode |= abi::TTY_ECHO;
+            }
+            native(abi::TERMINAL_MODE, fd, 1, mode, 0, 0).min(0)
+        }
+        _ => ENOTTY,
+    }
 }
 
 fn stat(handle: bool, directory: u64, path: u64, output: u64) -> i64 {

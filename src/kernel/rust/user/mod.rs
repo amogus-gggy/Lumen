@@ -8,6 +8,7 @@ mod network;
 mod process;
 mod sockets;
 mod syscalls;
+mod terminal;
 
 const DEAD: u32 = 3;
 

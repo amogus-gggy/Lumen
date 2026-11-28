@@ -456,6 +456,18 @@ impl Process {
             if length == 0 || self.identity.captured {
                 return 0;
             }
+            if self.identity.terminal {
+                loop {
+                    if let Some(count) = process::terminal_read(
+                        unsafe { (*current_thread).tid },
+                        &mut buffer[..length.min(1024)],
+                    ) {
+                        memory::copy_out(cr3, address, &buffer[..count]);
+                        return count as i64;
+                    }
+                    arch::wait_for_interrupt();
+                }
+            }
             let mut count = 0;
             loop {
                 while count < length.min(buffer.len()) {
@@ -530,6 +542,18 @@ impl Process {
             }
             if offset.is_some() {
                 return ESPIPE;
+            }
+            if self.identity.terminal && length != 0 {
+                let count = length.min(buffer.len());
+                memory::copy_in(cr3, address, &mut buffer[..count]);
+                let tid = unsafe { (*current_thread).tid };
+                loop {
+                    let written = process::terminal_write(tid, &buffer[..count]);
+                    if written != 0 {
+                        return written as i64;
+                    }
+                    arch::wait_for_interrupt();
+                }
             }
             if self.identity.captured && length != 0 {
                 let tid = unsafe { (*current_thread).tid };
@@ -822,6 +846,11 @@ impl Process {
                 Err(error) => error,
             },
             abi::WAIT => process::wait(tid, a, b != 0),
+            abi::TERMINAL_INPUT => process::terminal_input(tid, a, cr3, b, c),
+            abi::TERMINAL_OUTPUT => process::terminal_output(tid, a, cr3, b, c),
+            abi::TERMINAL_MODE if self.standard_open(a) => process::terminal_mode(tid, b, c),
+            abi::TERMINAL_MODE => EBADF,
+            abi::TERMINAL_CLOSE_INPUT => process::terminal_close_input(tid, a),
             abi::IDENTITY => match a {
                 0 => i64::from(self.identity.account.uid),
                 1 => i64::from(self.identity.account.admin),
@@ -1006,7 +1035,24 @@ impl Process {
             let result: u16 = if fd < 0 {
                 0
             } else if self.standard_open(fd as u64) {
-                if fd == 0 { 0 } else { events & 4 }
+                if self.identity.terminal {
+                    let tid = unsafe { (*current_thread).tid };
+                    if fd == 0 {
+                        if process::terminal_readable(tid) {
+                            events & 1
+                        } else {
+                            0
+                        }
+                    } else if process::terminal_writable(tid) {
+                        events & 4
+                    } else {
+                        0
+                    }
+                } else if fd == 0 {
+                    0
+                } else {
+                    events & 4
+                }
             } else if let Ok(entry) = self.descriptor(fd as u64) {
                 entry
                     .socket

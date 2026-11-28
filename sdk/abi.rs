@@ -59,6 +59,13 @@ pub const WAIT: u64 = 0x171;
 pub const IDENTITY: u64 = 0x172;
 pub const ACCOUNT_REGISTER: u64 = 0x174;
 pub const ACCOUNT_DESCRIBE: u64 = 0x175;
+pub const TERMINAL_INPUT: u64 = 0x176;
+pub const TERMINAL_OUTPUT: u64 = 0x177;
+pub const TERMINAL_CLOSE_INPUT: u64 = 0x178;
+
+pub const SPAWN_SEAT: u64 = 1;
+pub const SPAWN_CAPTURE: u64 = 2;
+pub const SPAWN_TERMINAL: u64 = 4;
 
 pub const OPEN_READ: u64 = 1;
 pub const OPEN_WRITE: u64 = 2;
@@ -148,3 +155,8 @@ pub struct LocalEndpoint {
 impl LocalEndpoint {
     pub const EMPTY: Self = Self { name: [0; 108] };
 }
+
+pub const TERMINAL_MODE: u64 = 0x179;
+pub const TTY_CANONICAL: u64 = 1;
+pub const TTY_ECHO: u64 = 2;
+pub const TTY_MAP_CR: u64 = 4;

@@ -1,19 +1,17 @@
 use std::{
     collections::VecDeque,
-    ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString},
-    io,
-    mem,
-    ptr,
+    ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void},
+    io, ptr,
     time::Duration,
 };
 
 #[path = "../../../../sdk/abi.rs"]
 mod abi;
-#[path = "../../../../sdk/sys.rs"]
-mod trap;
 #[allow(dead_code)]
 #[path = "../../../../desktop/src/sys.rs"]
 mod sys;
+#[path = "../../../../sdk/sys.rs"]
+mod trap;
 
 const WIDTH: c_uint = 600;
 const HEIGHT: c_uint = 340;
@@ -57,8 +55,12 @@ unsafe extern "C" {
     fn XStoreName(display: *mut c_void, window: c_ulong, name: *const c_char) -> c_int;
     fn XSelectInput(display: *mut c_void, window: c_ulong, mask: c_long) -> c_int;
     fn XMapRaised(display: *mut c_void, window: c_ulong) -> c_int;
-    fn XCreateGC(display: *mut c_void, drawable: c_ulong, mask: c_ulong, values: *mut c_void)
-        -> *mut c_void;
+    fn XCreateGC(
+        display: *mut c_void,
+        drawable: c_ulong,
+        mask: c_ulong,
+        values: *mut c_void,
+    ) -> *mut c_void;
     fn XFreeGC(display: *mut c_void, gc: *mut c_void) -> c_int;
     fn XLoadQueryFont(display: *mut c_void, name: *const c_char) -> *mut XFontStruct;
     fn XSetFont(display: *mut c_void, gc: *mut c_void, font: c_ulong) -> c_int;
@@ -98,8 +100,8 @@ struct Terminal {
     window: c_ulong,
     gc: *mut c_void,
     lines: VecDeque<String>,
-    command: String,
-    jobs: Vec<u64>,
+    input: VecDeque<u8>,
+    shell: Option<u64>,
     done: bool,
 }
 
@@ -131,7 +133,9 @@ impl Terminal {
         let gc = unsafe { XCreateGC(display, window, 0, ptr::null_mut()) };
         if gc.is_null() {
             unsafe { XCloseDisplay(display) };
-            return Err(io::Error::other("could not create the terminal graphics context"));
+            return Err(io::Error::other(
+                "could not create the terminal graphics context",
+            ));
         }
         let font_name = c"fixed";
         let font = unsafe { XLoadQueryFont(display, font_name.as_ptr()) };
@@ -146,12 +150,16 @@ impl Terminal {
             display,
             window,
             gc,
-            lines: ["Lumen Terminal - run help for commands".into()].into(),
-            command: String::new(),
-            jobs: Vec::new(),
+            lines: [String::new()].into(),
+            input: VecDeque::new(),
+            shell: None,
             done: false,
         };
         println!("lumenterm: connected to X11 display {display_name}");
+        match sys::spawn("/bin/bash", &["-i"], u64::MAX, abi::SPAWN_TERMINAL) {
+            Ok(pid) => this.shell = Some(pid),
+            Err(error) => this.append(format!("Could not start bash: {error}")),
+        }
         this.draw();
         Ok(this)
     }
@@ -169,8 +177,10 @@ impl Terminal {
                     _ => {}
                 }
             }
-            self.receive_output();
-            self.reap();
+            self.send_input();
+            if self.receive_output() {
+                self.reap();
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -188,83 +198,69 @@ impl Terminal {
             )
         }
         .max(0) as usize;
-        if keysym == XK_RETURN || keysym == XK_KP_ENTER {
-            self.execute();
-        } else if keysym == XK_BACKSPACE {
-            self.command.pop();
-        } else {
-            for &byte in &bytes[..count] {
-                let byte = byte as u8;
-                if byte.is_ascii_graphic() || byte == b' ' {
-                    if self.command.len() < 240 {
-                        self.command.push(byte as char);
-                    }
-                }
-            }
-        }
-        self.draw();
-    }
-
-    fn execute(&mut self) {
-        let command = mem::take(&mut self.command);
-        self.append(format!("$ {command}"));
-        self.lines.push_back(String::new());
-        if command.is_empty() {
-            return;
-        }
-        if command == "exit" {
-            self.done = true;
-            return;
-        }
-        if command == "clear" {
-            self.lines.clear();
-            return;
-        }
-        let Some(words) = split_words(&command) else {
-            self.append("shell: unmatched quote".into());
-            return;
+        let sequence: &[u8] = match keysym {
+            XK_RETURN | XK_KP_ENTER => b"\r",
+            XK_BACKSPACE => b"\x7f",
+            0xff51 => b"\x1b[D",
+            0xff52 => b"\x1b[A",
+            0xff53 => b"\x1b[C",
+            0xff54 => b"\x1b[B",
+            _ => unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast(), count) },
         };
-        let Some((name, args)) = words.split_first() else {
-            return;
-        };
-        if name == "help" {
-            self.append("Direct commands launch /bin/<name>. Examples: ls /bin, sqlite3 /demo.db 'select 42;', bash -c 'echo hello'.".into());
-            self.append("Bash runs builtins and scripts. Interactive Bash and child processes need kernel PTY and fork support.".into());
-            return;
-        }
-        let path = if name.starts_with('/') {
-            name.clone()
-        } else {
-            format!("/bin/{name}")
-        };
-        let arguments = args.iter().map(String::as_str).collect::<Vec<_>>();
-        match sys::spawn(&path, &arguments, u64::MAX, sys::CAPTURE) {
-            Ok(pid) => self.jobs.push(pid),
-            Err(error) => self.append(format!("{name}: {error}")),
+        if self.input.len() + sequence.len() <= 4096 {
+            self.input.extend(sequence);
         }
     }
 
-    fn receive_output(&mut self) {
-        let mut data = [0u8; abi::IPC_MAX];
-        while let Some((sender, size)) = sys::message(&mut data) {
-            if self.jobs.contains(&(sender as u64)) {
-                let text = String::from_utf8_lossy(&data[..size]);
-                self.append_bytes(&text);
+    fn send_input(&mut self) {
+        let Some(pid) = self.shell else { return };
+        while !self.input.is_empty() {
+            let bytes = self.input.as_slices().0;
+            let result = sys::call(
+                abi::TERMINAL_INPUT,
+                [pid, bytes.as_ptr() as u64, bytes.len() as u64, 0, 0, 0],
+            );
+            if result <= 0 {
+                break;
             }
+            self.input.drain(..result as usize);
+        }
+    }
+
+    fn receive_output(&mut self) -> bool {
+        let Some(pid) = self.shell else { return false };
+        let mut data = [0u8; 256];
+        loop {
+            let count = sys::call(
+                abi::TERMINAL_OUTPUT,
+                [pid, data.as_mut_ptr() as u64, data.len() as u64, 0, 0, 0],
+            );
+            if count == 0 {
+                return true;
+            }
+            if count < 0 {
+                return false;
+            }
+            self.append_bytes(&String::from_utf8_lossy(&data[..count as usize]));
+            self.draw();
         }
     }
 
     fn reap(&mut self) {
-        let mut finished = Vec::new();
-        self.jobs.retain(|&pid| match sys::wait(pid, true) {
-            Ok(status) => {
-                finished.push(status);
-                false
+        if let Some(pid) = self.shell {
+            match sys::wait(pid, true) {
+                Ok(status) => {
+                    self.shell = None;
+                    self.append(format!("[shell exited: {status}]"));
+                    self.draw();
+                }
+                Err(error) if error.raw_os_error() == Some(11) => {}
+                Err(error) => {
+                    self.shell = None;
+                    self.append(format!("shell wait failed: {error}"));
+                    self.draw();
+                }
             }
-            Err(error) => error.raw_os_error() == Some(11),
-        });
-        for status in finished {
-            self.append(format!("[exit {status}]"));
         }
     }
 
@@ -276,12 +272,20 @@ impl Terminal {
     }
 
     fn append_bytes(&mut self, text: &str) {
-        for chunk in text.split_inclusive('\n') {
-            if let Some(line) = self.lines.back_mut() {
-                line.push_str(&chunk.trim_end_matches(['\r', '\n']));
-            }
-            if chunk.ends_with('\n') {
-                self.lines.push_back(String::new());
+        for ch in text.chars() {
+            match ch {
+                '\n' => self.lines.push_back(String::new()),
+                '\x08' => {
+                    self.lines.back_mut().and_then(String::pop);
+                }
+                ch if !ch.is_control() => {
+                    if let Some(line) = self.lines.back_mut() {
+                        if line.len() < 4096 {
+                            line.push(ch);
+                        }
+                    }
+                }
+                _ => {}
             }
             if self.lines.len() > 128 {
                 self.lines.pop_front();
@@ -297,17 +301,15 @@ impl Terminal {
         }
         let visible = self.lines.len().saturating_sub(20);
         for (row, line) in self.lines.iter().skip(visible).take(20).enumerate() {
-            draw_text(self.display, self.window, self.gc, 8, 18 + row as c_int * 14, line);
+            draw_text(
+                self.display,
+                self.window,
+                self.gc,
+                8,
+                18 + row as c_int * 14,
+                line,
+            );
         }
-        unsafe { XSetForeground(self.display, self.gc, 0x8dc8ff) };
-        draw_text(
-            self.display,
-            self.window,
-            self.gc,
-            8,
-            HEIGHT as c_int - 10,
-            &format!("> {}", self.command),
-        );
         unsafe { XFlush(self.display) };
     }
 }
@@ -321,7 +323,14 @@ impl Drop for Terminal {
     }
 }
 
-fn draw_text(display: *mut c_void, window: c_ulong, gc: *mut c_void, x: c_int, y: c_int, text: &str) {
+fn draw_text(
+    display: *mut c_void,
+    window: c_ulong,
+    gc: *mut c_void,
+    x: c_int,
+    y: c_int,
+    text: &str,
+) {
     let bytes = text.as_bytes();
     let bytes = &bytes[..bytes.len().min(100)];
     unsafe {
@@ -335,38 +344,6 @@ fn draw_text(display: *mut c_void, window: c_ulong, gc: *mut c_void, x: c_int, y
             bytes.len() as c_int,
         );
     }
-}
-
-fn split_words(line: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote = None;
-    let mut escaped = false;
-    for ch in line.chars() {
-        if escaped {
-            word.push(ch);
-            escaped = false;
-        } else if ch == '\\' && quote != Some('\'') {
-            escaped = true;
-        } else if quote == Some(ch) {
-            quote = None;
-        } else if quote.is_none() && matches!(ch, '\'' | '"') {
-            quote = Some(ch);
-        } else if quote.is_none() && ch.is_whitespace() {
-            if !word.is_empty() {
-                words.push(mem::take(&mut word));
-            }
-        } else {
-            word.push(ch);
-        }
-    }
-    if escaped || quote.is_some() {
-        return None;
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    Some(words)
 }
 
 fn main() {

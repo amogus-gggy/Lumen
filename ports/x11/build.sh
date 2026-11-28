@@ -171,13 +171,13 @@ PORT_RELINK=xclock auto xclock-1.1.1 --without-xft --without-xkb --with-appdefau
 # launched by Lumdesk's native process interface, since this kernel has no
 # POSIX fork or pseudo-terminal interface.
 bash_options="--disable-nls --disable-readline --disable-job-control --without-bash-malloc"
-bash_fingerprint="$CFLAGS -std=gnu17 $bash_options"
+bash_fingerprint="$CFLAGS -std=gnu17 $bash_options bash_cv_getcwd_malloc=yes"
 bash_config="$work/.bash-config"
 if ! test -f "$bash_config" || test "$(cat "$bash_config")" != "$bash_fingerprint"; then
     rm -f "$prefix/.built-bash-5.3"
 fi
 CC_FOR_BUILD="gcc -std=gnu17" CFLAGS="$CFLAGS -std=gnu17" \
-    PORT_DESTDIR="$work/shell-stage" auto bash-5.3 $bash_options
+    bash_cv_getcwd_malloc=yes PORT_DESTDIR="$work/shell-stage" auto bash-5.3 $bash_options
 printf '%s\n' "$bash_fingerprint" > "$bash_config"
 CC_FOR_BUILD="gcc -std=gnu17" CFLAGS="$CFLAGS -std=gnu17" \
     PORT_DESTDIR="$work/shell-stage" auto coreutils-9.7 --disable-nls \

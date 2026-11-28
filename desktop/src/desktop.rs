@@ -783,7 +783,7 @@ impl Terminal {
         };
         match command.as_str() {
             "help" => self.append(
-                "ls [folder], cat <file>, mkdir <folder>, whoami\nrun <program> [args], clear\n",
+                "Commands: help, whoami, clear, run <program> [args]\nOther names launch /bin/<name>, including GNU coreutils. Use bash -c <command> for Bash builtins.\n",
             ),
             "clear" => self.lines = [String::new()].into(),
             "whoami" => self.append(&format!(
@@ -791,41 +791,6 @@ impl Terminal {
                 std::env::var("USER").unwrap_or_default(),
                 sys::identity(0)
             )),
-            "ls" => {
-                let path = rest.first().map_or(".", String::as_str);
-                match fs::read_dir(path) {
-                    Ok(dir) => {
-                        for item in dir.take(96) {
-                            match item {
-                                Ok(item) => self
-                                    .append(&format!("{}\n", item.file_name().to_string_lossy())),
-                                Err(error) => self.append(&format!("{error}\n")),
-                            }
-                        }
-                    }
-                    Err(error) => self.append(&format!("{error}\n")),
-                }
-            }
-            "cat" if rest.len() == 1 => {
-                use std::io::Read;
-                let result = fs::File::open(&rest[0]).and_then(|file| {
-                    let mut output = Vec::new();
-                    file.take(8192).read_to_end(&mut output)?;
-                    Ok(output)
-                });
-                match result {
-                    Ok(data) => {
-                        self.append(&String::from_utf8_lossy(&data));
-                        self.append("\n");
-                    }
-                    Err(error) => self.append(&format!("{error}\n")),
-                }
-            }
-            "mkdir" if rest.len() == 1 => {
-                if let Err(error) = fs::create_dir(&rest[0]) {
-                    self.append(&format!("{error}\n"));
-                }
-            }
             "run" if !rest.is_empty() => {
                 let path = if rest[0].starts_with('/') {
                     rest[0].clone()
@@ -838,7 +803,18 @@ impl Terminal {
                     Err(error) => self.append(&format!("{error}\n")),
                 }
             }
-            _ => self.append("Unknown or incomplete command. Type help.\n"),
+            _ => {
+                let path = if command.starts_with('/') {
+                    command.clone()
+                } else {
+                    format!("/bin/{command}")
+                };
+                let arguments: Vec<&str> = rest.iter().map(String::as_str).collect();
+                match sys::spawn(&path, &arguments, u64::MAX, sys::CAPTURE) {
+                    Ok(pid) => self.jobs.push(pid),
+                    Err(error) => self.append(&format!("{command}: {error}\n")),
+                }
+            }
         }
     }
 

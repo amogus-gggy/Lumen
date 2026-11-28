@@ -1,0 +1,11 @@
+[package]
+name = "lumenterm"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+build = "build.rs"
+
+[profile.release]
+opt-level = 2
+codegen-units = 1
+strip = "symbols"

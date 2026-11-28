@@ -33,8 +33,9 @@ on the Linux filesystem.
 2. Sign in. Press **F1** or select **Open desktop** to enter the JWM session.
    **F2** adds a regular account from an administrator session. **F3** changes
    the active account's password.
-3. Open the **JWM** menu at the bottom left to start Xedit or XClock. Drag
-   a title bar to move a window. Use the panel to switch windows or workspaces.
+3. Open the **JWM** menu at the bottom left to start Terminal, Xedit or
+   XClock. Drag a title bar to move a window. Use the panel to switch windows
+   or workspaces.
 4. Save files with Xedit in your home directory. Choose **JWM → Sign out** and
    confirm to save your home snapshot and return to the login screen.
 
@@ -57,3 +58,10 @@ space-separated arguments.
 `make run-ports` starts the development shell for SQLite, Doom and other
 command-line ports. `make run-lumdesk` opens the
 [Lumdesk development session](lumdesk.md).
+
+The JWM Terminal launches the bundled Rust `hello-std`, SQLite, Bash 5.3, and
+GNU coreutils 9.7 commands. Try `ls /bin`, `sqlite3 /demo.db "select 42;"`, or
+`bash -c "echo hello"`. Doom is available with **F9** in Lumdesk. Bash runs
+builtins and scripts with `-c`. Interactive Bash and shell-launched child
+programs need POSIX process and pseudo-terminal calls that Lumen does not
+provide yet; launch utilities directly in the JWM Terminal.

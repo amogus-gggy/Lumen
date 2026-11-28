@@ -30,7 +30,7 @@
 +	$(CC) -o $(EXE) $(OBJECTS) $(LDFLAGS) $(LIBS)
 --- a/example.jwmrc
 +++ b/example.jwmrc
-@@ -6,18 +6,2 @@
+@@ -6,18 +7,3 @@
 -        <Program icon="utilities-terminal" label="Terminal">xterm</Program>
 -        <Menu icon="folder" label="Applications">
 -            <Program icon="sound" label="Audacious">audacious</Program>
@@ -49,6 +49,7 @@
 -                xwininfo | xmessage -file -
 -            </Program>
 -        </Menu>
++        <Program label="Terminal">/bin/lumenterm</Program>
 +        <Program label="Text editor">/bin/xedit</Program>
 +        <Program label="Clock">/bin/xclock</Program>
 @@ -25,6 +9 @@

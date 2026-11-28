@@ -167,11 +167,35 @@ PORT_RELINK=xedit PORT_DESTDIR="$work/xedit-stage" auto xedit-1.2.5 --with-appde
 PORT_RELINK=xclock auto xclock-1.1.1 --without-xft --without-xkb --with-appdefaultdir="$prefix/share/X11/app-defaults" \
     "XCLOCK_LIBS=$(pkg-config --static --libs xaw7 xmu x11 xproto)"
 
+# Bash runs builtins and shell scripts in one process. External commands are
+# launched by Lumdesk's native process interface, since this kernel has no
+# POSIX fork or pseudo-terminal interface.
+bash_options="--disable-nls --disable-readline --disable-job-control --without-bash-malloc"
+bash_fingerprint="$CFLAGS -std=gnu17 $bash_options"
+bash_config="$work/.bash-config"
+if ! test -f "$bash_config" || test "$(cat "$bash_config")" != "$bash_fingerprint"; then
+    rm -f "$prefix/.built-bash-5.3"
+fi
+CC_FOR_BUILD="gcc -std=gnu17" CFLAGS="$CFLAGS -std=gnu17" \
+    PORT_DESTDIR="$work/shell-stage" auto bash-5.3 $bash_options
+printf '%s\n' "$bash_fingerprint" > "$bash_config"
+CC_FOR_BUILD="gcc -std=gnu17" CFLAGS="$CFLAGS -std=gnu17" \
+    PORT_DESTDIR="$work/shell-stage" auto coreutils-9.7 --disable-nls \
+    --disable-acl --disable-libcap --without-selinux
+
 root="$work/root"
 share="$root/usr/share/X11"
 fonts="$share/fonts/misc"
 mkdir -p "$root/bin" "$fonts" "$share/xkb/rules" "$share/app-defaults" \
     "$share/bitmaps" "$share/locale" "$share/licenses"
+install -m 755 "$work/objects/bash-5.3/bash" "$root/bin/bash"
+for program in "$work"/shell-stage"$prefix"/bin/*; do
+    name=${program##*/}
+    test "$name" = bash && continue
+    if test -f "$program"; then
+        install -m 755 "$program" "$root/bin/$name"
+    fi
+done
 install -m 755 "objects/$server/hw/vfb/Xvfb" "source/$manager/src/jwm" "$prefix/bin/xclock" "$root/bin/"
 install -m 755 "$work/xedit-stage$prefix/bin/xedit" "$root/bin/"
 install -m 644 "$work/xedit-stage$prefix/share/X11/app-defaults/Xedit" \
@@ -182,7 +206,11 @@ install -m 644 source/xbitmaps-1.1.3/menu12 source/xbitmaps-1.1.3/xlogo11 "$shar
 locale="$work/libX11-stage/usr/share/X11/locale"
 cp -R "$locale/C" "$locale/en_US.UTF-8" "$locale/iso8859-1" "$share/locale/"
 install -m 644 "$locale/compose.dir" "$locale/locale.alias" "$locale/locale.dir" "$share/locale/"
-strip "$root/bin/Xvfb" "$root/bin/jwm" "$root/bin/xclock" "$root/bin/xedit"
+for program in "$root"/bin/*; do
+    if readelf -h "$program" >/dev/null 2>&1; then
+        strip "$program"
+    fi
+done
 install -m 644 "source/$manager/example.jwmrc" "$share/jwmrc"
 for name in 6x13 7x13 9x15 cursor; do
     case "$name" in

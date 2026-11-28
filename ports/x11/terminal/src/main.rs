@@ -57,7 +57,6 @@ unsafe extern "C" {
     fn XStoreName(display: *mut c_void, window: c_ulong, name: *const c_char) -> c_int;
     fn XSelectInput(display: *mut c_void, window: c_ulong, mask: c_long) -> c_int;
     fn XMapRaised(display: *mut c_void, window: c_ulong) -> c_int;
-    fn XSetInputFocus(display: *mut c_void, window: c_ulong, revert: c_int, time: c_ulong) -> c_int;
     fn XCreateGC(display: *mut c_void, drawable: c_ulong, mask: c_ulong, values: *mut c_void)
         -> *mut c_void;
     fn XFreeGC(display: *mut c_void, gc: *mut c_void) -> c_int;
@@ -141,7 +140,6 @@ impl Terminal {
         }
         unsafe {
             XMapRaised(display, window);
-            XSetInputFocus(display, window, 2, 0);
             XFlush(display);
         }
         let mut this = Self {

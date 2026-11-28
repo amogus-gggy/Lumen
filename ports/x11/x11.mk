@@ -32,6 +32,7 @@ $(PORT_ROOT)/bin/lumenterm: $(X11_STAGED) ports/x11/terminal/Cargo.toml \
 $(X11_ARCHIVE): $(X11_STAGED) $(PORT_ROOT)/bin/lumdesk $(PORT_ROOT)/bin/lumenterm $(DESKTOP_PORTS)
 	@mkdir -p $(dir $@)
 	cp "$(PORT_ROOT)/bin/lumdesk" "$(X11_ROOT)/bin/lumdesk"
+	cp "$(PORT_ROOT)/bin/lumenterm" "$(X11_ROOT)/bin/lumenterm"
 	cp "$(PORT_ROOT)/bin/hello-std" "$(X11_ROOT)/bin/hello-std"
 	cp "$(PORT_ROOT)/bin/sqlite3" "$(X11_ROOT)/bin/sqlite3"
 	cp "$(PORT_ROOT)/bin/doom" "$(X11_ROOT)/bin/doom"
